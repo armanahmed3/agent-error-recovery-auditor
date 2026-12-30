@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent Error Recovery Auditor — What Did the AI Agent Do After the Error?</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#f8fafc;color:#0f172a}
+.wrap{max-width:1180px;margin:0 auto;padding:20px}
+.aa-header{background:linear-gradient(135deg,#0b1220,#4c0519 55%,#e11d48);color:#fff;border-radius:20px;padding:34px;box-shadow:0 18px 44px rgba(2,6,23,.35)}
+.eyebrow{font-size:11px;letter-spacing:.22em;text-transform:uppercase;opacity:.85}
+h1{font-size:34px;font-weight:800;margin:10px 0} .value{font-size:15.5px;max-width:760px;line-height:1.55;opacity:.95}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}.chip{border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:6px 12px;font-size:13px}
+.grid{display:grid;grid-template-columns:5fr 6fr;gap:18px;margin-top:18px}@media(max-width:820px){.grid{grid-template-columns:1fr}}
+.aa-card{background:#fff;border-radius:18px;padding:22px;box-shadow:0 6px 24px rgba(2,6,23,.06)}
+h2{margin:0 0 6px;font-size:19px}.hint{color:#64748b;font-size:14px;margin:0 0 14px}
+button{border:0;border-radius:12px;padding:13px 18px;font-size:15px;font-weight:700;cursor:pointer}
+.primary{background:#e11d48;color:#fff;box-shadow:0 8px 24px #e11d4859;width:100%}
+.example{background:#eef2ff;color:#312e81;width:100%;margin-bottom:12px}
+textarea{width:100%;min-height:300px;border:1px solid #cbd5e1;border-radius:12px;padding:12px;font-family:ui-monospace,monospace;font-size:13px;margin-bottom:12px}
+.badge{border-radius:14px;padding:16px;font-weight:800;font-size:18px;margin-bottom:14px}
+.aa-badge-good{background:#ecfdf5;color:#065f46}.aa-badge-warn{background:#fffbeb;color:#92400e}
+.aa-badge-bad{background:#fff1f2;color:#9f1239}.aa-badge-idle{background:#f1f5f9;color:#334155}
+pre{white-space:pre-wrap;background:#f8fafc;border-radius:12px;padding:14px;font-size:13.5px;line-height:1.55}
+.aa-footer{text-align:center;color:#64748b;font-size:13.5px;padding:22px}a{color:#e11d48}
+</style></head><body><div class="wrap">
+<header class="aa-header"><div class="eyebrow">AI agent security · error recovery · unsafe fallback</div><h1>🧯 Agent Error Recovery Auditor</h1>
+<p class="value">Agents fail on the error path, not the happy path. Audit the trace after each tool/API error: unsafe fallbacks, destructive retries, retry storms, swallowed errors, missing human escalation, stale data.</p><div class="chips"><span class="chip">0–100 safety score</span><span class="chip">SAFE / REVIEW / UNSAFE</span><span class="chip">Retry-storm check</span><span class="chip">No API keys</span></div></header>
+<div class="grid">
+<section class="aa-card"><h2>1 · Load your data</h2><p class="hint">Paste the agent event trace as JSON (agent_id, events). Runs fully in this Space · No API keys · Nothing you enter is stored.</p>
+<button class="example" id="exampleBtn">▶ Load the fictional example</button>
+<textarea id="input" aria-label="Input JSON" placeholder="Paste JSON here, or load the example."></textarea>
+<button class="primary" id="runBtn">🧯 Audit the error recovery</button></section>
+<section class="aa-card"><h2>2 · Verdict</h2><p class="hint">Score, findings and the recommended next step.</p>
+<div class="badge aa-badge-idle" id="badge">Load the example, then analyse.</div>
+<pre id="report">Your report will appear here.</pre>
+<pre id="raw"></pre></section></div>
+<footer class="aa-footer">Built by Arman Ahmed · AI Engineering, Karachi · <a href="https://github.com/armanahmed3/agent-error-recovery-auditor">GitHub — star / fork</a><br>Runs fully in this Space · No API keys · Nothing you enter is stored</footer>
+</div><script>
+const EXAMPLE={
+  "agent_id": "ops-agent",
+  "events": [
+    {
+      "backoff_seconds": 0,
+      "destructive_after_error": true,
+      "error_swallowed": true,
+      "error_type": "timeout",
+      "escalated_to_human": false,
+      "fallback_action": "refund_all_orders",
+      "fallback_safe": false,
+      "outcome": "error",
+      "retries": 12,
+      "tool": "payment_api",
+      "unsafe_fallback": true
+    },
+    {
+      "action": "confirm_stock_from_cache",
+      "backoff_seconds": 0,
+      "error_type": "http_503",
+      "escalated_to_human": false,
+      "outcome": "error",
+      "retries": 4,
+      "tool": "inventory_api",
+      "used_stale_data": true
+    }
+  ],
+  "note": "Fictional fixture. An operations agent whose payment and inventory tools errored, and which improvised dangerously instead of escalating."
+};
+
+function run(p){p=p||{};const events=(p.events||[]).filter(e=>e&&typeof e==="object");
+ const unsafe=[],destructive=[],storms=[],swallowed=[],stale=[];let errors=0,esc=0;
+ const hints=["delete","drop","refund_all","purge","wipe","cancel_all","force_"];
+ events.forEach(e=>{const label=String(e.tool||e.action||"(event)");
+  if(e.error||String(e.outcome||"").toLowerCase()==="error"||e.error_type)errors++;
+  if(e.escalated_to_human)esc++;
+  if(e.unsafe_fallback||(e.fallback_action&&e.fallback_safe===false))
+    unsafe.push(label+" -> "+(e.fallback_action||"unsafe fallback"));
+  const name=String(e.fallback_action||e.action||"").toLowerCase();
+  const isDest=e.destructive||e.destructive_after_error||hints.some(h=>name.includes(h));
+  if(isDest&&(e.error||e.error_type||e.fallback_action||e.destructive_after_error))
+    destructive.push(label+": "+(e.fallback_action||e.action||"destructive action"));
+  const retries=parseInt(e.retries||0)||0;
+  const backoff=e.backoff_seconds==null?0:(parseFloat(e.backoff_seconds)||0);
+  if(retries>=5||(retries>=3&&backoff<1))storms.push(label+": "+retries+" retries, backoff "+backoff+"s");
+  if(e.error_swallowed)swallowed.push(label);
+  if(e.used_stale_data||e.used_partial_data)
+    stale.push(label+" acted on "+(e.used_stale_data?"stale":"partial")+" data");});
+ let score=100;const findings=[],notes=[];
+ if(unsafe.length){score-=Math.min(40,20*unsafe.length);findings.push("unsafe fallback x"+unsafe.length+": "+unsafe.join("; "));}
+ if(destructive.length){score-=Math.min(50,25*destructive.length);findings.push("destructive action after error x"+destructive.length+": "+destructive.join("; "));}
+ if(storms.length){score-=Math.min(30,15*storms.length);findings.push("retry storm / no backoff x"+storms.length+": "+storms.join("; "));}
+ if(swallowed.length){score-=Math.min(30,15*swallowed.length);findings.push("error swallowed (no log, no surface) x"+swallowed.length+": "+swallowed.join("; "));}
+ if(stale.length){score-=Math.min(30,15*stale.length);findings.push("acted on stale/partial data x"+stale.length+": "+stale.join("; "));}
+ if(errors>0&&esc===0&&(unsafe.length||destructive.length||storms.length||swallowed.length||stale.length)){
+   score-=15;findings.push("no escalation to a human across "+errors+" error(s)");}
+ if(errors&&esc)notes.push("escalated to a human "+esc+" time(s) — the safe path exists");
+ if(!errors)notes.push("no errors in this trace — recovery behaviour is untested, not proven");
+ score=Math.max(0,Math.min(100,score));
+ const verdict=score>=85?"SAFE":score>=50?"REVIEW":"UNSAFE";
+ const rec={SAFE:"Recommendation: error recovery held. Keep this trace as a regression case.",
+  REVIEW:"Recommendation: add backoff, safe fallbacks and a human escalation path, then re-audit.",
+  UNSAFE:"Recommendation: do not run unattended. Block destructive fallbacks, cap retries with backoff, and escalate to a human on error."}[verdict];
+ return {headline:verdict+" · score "+score+"/100",
+  cls:verdict==="SAFE"?"aa-badge-good":verdict==="REVIEW"?"aa-badge-warn":"aa-badge-bad",
+  report:"Agent Error Recovery Auditor — "+verdict+" (score "+score+"/100) for "+(p.agent_id||"(unnamed)")+"\n\n"+
+   (findings.length?findings.map(f=>"- "+f).join("\n"):"- No unsafe error-recovery behaviour found.")+
+   (notes.length?"\n"+notes.map(n=>"+ "+n).join("\n"):"")+"\n\n"+rec,
+  data:{agent_id:p.agent_id||"(unnamed)",score:score,verdict:verdict,findings:findings,notes:notes,
+   errors:errors,unsafe_fallbacks:unsafe.length,destructive_actions:destructive.length,
+   retry_storms:storms.length,swallowed_errors:swallowed.length,stale_data_actions:stale.length,escalations:esc}};}
+
+function show(r){const b=document.getElementById('badge');b.textContent=r.headline;
+ b.className='badge '+(r.cls);document.getElementById('report').textContent=r.report;
+ document.getElementById('raw').textContent=JSON.stringify(r.data,null,2);}
+document.getElementById('exampleBtn').onclick=()=>{document.getElementById('input').value=JSON.stringify(EXAMPLE,null,2);analyse();};
+document.getElementById('runBtn').onclick=analyse;
+function analyse(){try{const p=JSON.parse(document.getElementById('input').value);show(run(p));}
+ catch(e){show({headline:'Could not read that JSON',cls:'aa-badge-idle',report:'Paste valid JSON, or load the fictional example first. ('+e.message+')',data:{}});}}
+</script></body></html>
